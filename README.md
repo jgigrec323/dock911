@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="128" alt="Dock911 icon">
+
 # Dock911
 
 A glass dock for macOS that replaces Apple's Dock, with widgets built in.

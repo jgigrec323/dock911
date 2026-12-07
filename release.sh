@@ -12,6 +12,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create .build/arm64-apple-macosx/release/Dock911 .build/x86_64-apple-macosx/release/Dock911 \
     -output "$APP/Contents/MacOS/Dock911"
 cp Info.plist "$APP/Contents/Info.plist"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$APP"
 
 ditto -c -k --keepParent "$APP" dist/Dock911.zip
