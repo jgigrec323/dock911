@@ -1,88 +1,71 @@
-import AppKit
-import SwiftUI
-
-// Renders Dock911's app icon. To rebuild Resources/AppIcon.icns:
+// Renders Dock911's app icon to icon_1024.png in the current folder. To rebuild Resources/AppIcon.icns:
 //   swiftc -O scripts/make-icon.swift -o /tmp/make-icon && (cd /tmp && ./make-icon)
 //   then turn /tmp/icon_1024.png into an .iconset with sips and run iconutil -c icns.
 
-/// Dock911's app icon: a wallpaper-like glow, a glass dock, the middle app magnified.
-struct Icon: View {
+import AppKit
+import SwiftUI
+
+let squircle = RoundedRectangle(cornerRadius: 185, style: .continuous)
+let copper = Color(red: 0.95, green: 0.58, blue: 0.36)
+let copperLight = Color(red: 1.0, green: 0.84, blue: 0.66)
+let copperDark = Color(red: 0.70, green: 0.33, blue: 0.16)
+
+struct Frame<Content: View>: View {
+    @ViewBuilder let content: Content
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 185, style: .continuous)
-        ZStack {
-            // Wallpaper: deep night with copper, violet and teal light.
-            LinearGradient(colors: [Color(red: 0.13, green: 0.12, blue: 0.22), Color(red: 0.04, green: 0.05, blue: 0.08)],
-                           startPoint: .top, endPoint: .bottom)
-            Circle().fill(Color(red: 0.80, green: 0.49, blue: 0.30)).frame(width: 520).blur(radius: 140).offset(x: -190, y: -230)
-            Circle().fill(Color(red: 0.45, green: 0.30, blue: 0.95)).frame(width: 480).blur(radius: 150).offset(x: 230, y: -120)
-            Circle().fill(Color(red: 0.15, green: 0.75, blue: 0.70)).frame(width: 420).blur(radius: 150).offset(x: 120, y: 300)
-
-            dock.offset(y: 150)
-        }
-        .frame(width: 824, height: 824)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.05)],
-                                                   startPoint: .top, endPoint: .bottom), lineWidth: 4))
-        .shadow(color: .black.opacity(0.45), radius: 24, y: 14)
-        .frame(width: 1024, height: 1024)
+        content
+            .frame(width: 824, height: 824)
+            .clipShape(squircle)
+            .overlay(squircle.strokeBorder(LinearGradient(colors: [.white.opacity(0.32), .white.opacity(0.04)],
+                                                          startPoint: .top, endPoint: .bottom), lineWidth: 4))
+            .shadow(color: .black.opacity(0.45), radius: 22, y: 12)
+            .frame(width: 1024, height: 1024)
     }
+}
 
-    private var dock: some View {
-        let bar = RoundedRectangle(cornerRadius: 58, style: .continuous)
-        return ZStack(alignment: .bottom) {
-            bar.fill(.white.opacity(0.13))
-                .overlay(bar.fill(LinearGradient(stops: [.init(color: .white.opacity(0.28), location: 0),
-                                                         .init(color: .white.opacity(0), location: 0.55)],
-                                                 startPoint: .top, endPoint: .bottom)))
-                .overlay(bar.strokeBorder(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.12),
-                                                                 Color(red: 0.95, green: 0.6, blue: 0.4).opacity(0.7)],
-                                                        startPoint: .top, endPoint: .bottom), lineWidth: 5))
-                .frame(width: 710, height: 170)
+/// A slab of glass: tint, top light, gradient rim, inner shadow at the bottom.
+func glass(width: CGFloat, height: CGFloat, radius: CGFloat, tint: Color = .white, rim: Color = copper) -> some View {
+    let bar = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    return bar.fill(tint.opacity(0.10))
+        .overlay(bar.fill(LinearGradient(stops: [.init(color: .white.opacity(0.30), location: 0),
+                                                 .init(color: .white.opacity(0.02), location: 0.5),
+                                                 .init(color: .black.opacity(0.25), location: 1)],
+                                         startPoint: .top, endPoint: .bottom)))
+        .overlay(bar.strokeBorder(LinearGradient(colors: [.white.opacity(0.85), .white.opacity(0.12), rim.opacity(0.85)],
+                                                 startPoint: .top, endPoint: .bottom), lineWidth: 5))
+        .overlay(bar.inset(by: 10).strokeBorder(.white.opacity(0.06), lineWidth: 2))
+        .frame(width: width, height: height)
+        .shadow(color: .black.opacity(0.5), radius: 30, y: 18)
+}
 
-            HStack(alignment: .bottom, spacing: 22) {
-                tile([Color(red: 0.40, green: 0.65, blue: 1.0), Color(red: 0.25, green: 0.35, blue: 0.95)], size: 86, running: true)
-                tile([Color(red: 0.70, green: 0.52, blue: 1.0), Color(red: 0.45, green: 0.28, blue: 0.90)], size: 112, running: false)
-                tile([Color(red: 1.0, green: 0.64, blue: 0.40), Color(red: 0.84, green: 0.34, blue: 0.20)], size: 168, running: true, label: "911")
-                tile([Color(red: 0.35, green: 0.90, blue: 0.60), Color(red: 0.10, green: 0.65, blue: 0.45)], size: 112, running: true)
-                tile([Color(red: 1.0, green: 0.55, blue: 0.75), Color(red: 0.80, green: 0.30, blue: 0.60)], size: 86, running: false)
+/// Dock911's icon: "911" in copper neon inside a slab of black glass.
+struct Neon: View {
+    var body: some View {
+        Frame {
+            ZStack {
+                Color(white: 0.03)
+                RadialGradient(colors: [copper.opacity(0.25), .clear], center: .center, startRadius: 0, endRadius: 460)
+                glass(width: 660, height: 290, radius: 106, tint: .black)
+                    .overlay {
+                        ZStack {
+                            Text("911").font(.system(size: 200, weight: .black, design: .rounded))
+                                .foregroundStyle(copper).blur(radius: 26).opacity(0.9)
+                            Text("911").font(.system(size: 200, weight: .black, design: .rounded))
+                                .foregroundStyle(copperLight)
+                                .shadow(color: copper, radius: 8)
+                        }
+                    }
+                    .offset(y: 20)
             }
-            .padding(.bottom, 34)
         }
-    }
-
-    private func tile(_ colors: [Color], size: CGFloat, running: Bool, label: String? = nil) -> some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
-        return shape
-            .fill(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-            .overlay(shape.fill(LinearGradient(stops: [.init(color: .white.opacity(0.35), location: 0),
-                                                       .init(color: .white.opacity(0), location: 0.5)],
-                                               startPoint: .top, endPoint: .bottom)))
-            .overlay(shape.strokeBorder(.white.opacity(0.3), lineWidth: 2))
-            .overlay {
-                if let label {
-                    Text(label)
-                        .font(.system(size: size * 0.34, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
-                }
-            }
-            .frame(width: size, height: size)
-            .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
-            .overlay(alignment: .bottom) {
-                if running {
-                    Capsule().fill(Color(red: 1.0, green: 0.72, blue: 0.50)).frame(width: 34, height: 8)
-                        .shadow(color: Color(red: 1.0, green: 0.6, blue: 0.3), radius: 8)
-                        .offset(y: 20)
-                }
-            }
     }
 }
 
 MainActor.assumeIsolated {
-    let renderer = ImageRenderer(content: Icon())
+    let renderer = ImageRenderer(content: Neon())
     renderer.scale = 1
-    guard let image = renderer.cgImage else { fatalError("render failed") }
-    let rep = NSBitmapImageRep(cgImage: image)
-    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "icon_1024.png"))
-    print("icon_1024.png", image.width, image.height)
+    let image = renderer.cgImage!
+    try! NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
+        .write(to: URL(fileURLWithPath: "icon_1024.png"))
+    print("icon_1024.png")
 }
