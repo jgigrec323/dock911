@@ -31,11 +31,13 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = DockSettings()
-    private let spotify = SpotifyService()
+    private let nowPlaying = NowPlaying()
+    private lazy var lyrics = Lyrics(nowPlaying: nowPlaying)
+    private lazy var lyricsWindow = LyricsWindow(lyrics: lyrics, nowPlaying: nowPlaying, settings: settings)
     private let system = SystemStats()
     private let claude = ClaudeUsage()
     private lazy var weather = WeatherService(settings: settings)
-    private lazy var model = DockModel(settings: settings, spotify: spotify)
+    private lazy var model = DockModel(settings: settings, nowPlaying: nowPlaying)
     private lazy var previews = WindowPreviews(settings: settings)
     private lazy var wallpaperColors = WallpaperColors(settings: settings)
     /// Auto-hide: the dock is slid below the screen.
@@ -58,10 +60,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppleDock.hide()
 
         model.openSettings = { [weak self] in self?.showSettings() }
-        let services = Services(spotify: spotify, weather: weather, system: system, claude: claude)
+        let services = Services(nowPlaying: nowPlaying, lyrics: lyrics, weather: weather, system: system, claude: claude)
         panel.contentView = FirstMouseHostingView(rootView: DockView(model: model, settings: settings, services: services))
         layoutPanel()
         panel.orderFrontRegardless()
+
+        lyricsWindow.defaultOrigin = { [weak self] size in
+            guard let self, let screen = self.screen else { return .zero }
+            // Centred just above the dock, clear of the icons when they magnify.
+            let top = DockLayout.bottomMargin + self.model.barHeight + self.model.iconSize * (self.model.maxScale - 1)
+            return NSPoint(x: screen.frame.midX - size.width / 2, y: screen.frame.minY + top - LyricsView.margin + 12)
+        }
 
         setUpStatusItem()
         trackMouse()
@@ -160,12 +169,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let inside = bar.contains(mouse)
         // While an icon is dragged the dock keeps the mouse, even above the bar, so the drag can end there.
-        let interactive = inside || model.draggingPath != nil || model.isResizing
+        let interactive = inside || model.isDragging || model.isResizing
         if panel.ignoresMouseEvents == interactive { panel.ignoresMouseEvents = !interactive }
         let hoverX: CGFloat? = inside ? mouse.x - screen.frame.midX : nil
         if hoverX != model.hoverX { model.hoverX = hoverX }
         // SwiftUI has no "drag ended outside" event: a released button ends an icon drag.
-        if model.draggingPath != nil && NSEvent.pressedMouseButtons == 0 { model.endDrag() }
+        // A quick drag can outrun the gesture's own updates; follow the mouse here too.
+        if model.draggingWidget != nil { model.widgetDragMoved() }
+        if model.isDragging && NSEvent.pressedMouseButtons == 0 { model.endDrag() }
         if model.isResizing && NSEvent.pressedMouseButtons == 0 { model.isResizing = false }
         updatePreviews(mouse: mouse, screen: screen, overBar: inside)
         if mode == .always || (mode == .smart && windowCoversDock) {
@@ -212,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var keep = bar
         keep.size.height += keep.minY - screen.frame.minY
         keep.origin.y = screen.frame.minY
-        let busy = model.draggingPath != nil || model.isResizing || previews.isVisible
+        let busy = model.isDragging || model.isResizing || previews.isVisible
         if keep.contains(mouse) || busy {
             leftDockAt = nil
         } else if let left = leftDockAt {
@@ -245,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Previews open after a short hover on a running app, follow the mouse to other apps,
     /// and stay open while the mouse travels up to them.
     private func updatePreviews(mouse: NSPoint, screen: NSScreen, overBar: Bool) {
-        guard settings.showPreviews, model.draggingPath == nil, !model.isResizing else { return hidePreviews() }
+        guard settings.showPreviews, !model.isDragging, !model.isResizing else { return hidePreviews() }
         // Passing over the dock isn't asking for previews: the mouse has to rest on an icon.
         let moving = hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y) > 2
         lastMouse = mouse
@@ -306,7 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showSettings() {
         if settingsWindow == nil {
             // The hosting controller sizes the window to the form; a bare hosting view left it zero-sized.
-            let controller = NSHostingController(rootView: SettingsView(settings: settings) { [weak self] in self?.quit() })
+            let controller = NSHostingController(rootView: SettingsView(settings: settings, lyrics: lyrics) { [weak self] in self?.quit() })
             controller.sizingOptions = [.preferredContentSize]
             let window = NSWindow(contentViewController: controller)
             window.styleMask = [.titled, .closable]

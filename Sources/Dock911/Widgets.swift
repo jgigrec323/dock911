@@ -20,11 +20,27 @@ struct WidgetTile: View {
             case .claude:
                 ClaudeWidget(claude: services.claude, unit: unit, accent: accent)
             case .music:
-                MusicWidget(spotify: services.spotify, unit: unit, accent: accent)
+                MusicWidget(nowPlaying: services.nowPlaying, lyrics: services.lyrics, unit: unit, accent: accent)
             }
         }
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.2), radius: 3, y: 2)
+        .opacity(model.draggingWidget == widget ? 0.5 : 1)
+        // Like an app icon: drag to move, pull up and away to remove.
+        .gesture(DragGesture(minimumDistance: 6)
+            .onChanged { _ in
+                if model.draggingWidget == nil { model.beginDrag(widget) }
+                model.widgetDragMoved()
+            }
+            .onEnded { value in
+                if value.translation.height < -model.iconSize * 1.5 { settings.setShown(widget, false) }
+                model.endDrag()
+            })
+        .contextMenu {
+            Button("Remove Widget") { settings.setShown(widget, false) }
+            Divider()
+            Button("Dock Settings…") { model.openSettings() }
+        }
     }
 
     private func openApp(_ path: String) {
@@ -210,56 +226,88 @@ private struct ClaudeWidget: View {
 // MARK: - Music
 
 private struct MusicWidget: View {
-    @ObservedObject var spotify: SpotifyService
+    @ObservedObject var nowPlaying: NowPlaying
+    @ObservedObject var lyrics: Lyrics
     let unit: CGFloat
     let accent: Color
+    /// Where the progress bar is being dragged, 0…1, while seeking.
+    @State private var scrub: Double?
 
     var body: some View {
-        if let track = spotify.track {
+        if let track = nowPlaying.track {
             HStack(spacing: 9 * unit) {
                 cover
                     .frame(width: 40 * unit, height: 40 * unit)
                     .clipShape(RoundedRectangle(cornerRadius: 8 * unit, style: .continuous))
                     .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
-                    .onTapGesture { spotify.openSpotify() }
+                    .onTapGesture { nowPlaying.openPlayer() }
 
                 VStack(alignment: .leading, spacing: 3 * unit) {
                     HStack(spacing: 5 * unit) {
                         Text(track.name)
                             .font(.system(size: 12 * unit, weight: .semibold))
                             .lineLimit(1)
-                        if spotify.isPlaying { Equalizer(color: accent, unit: unit) }
+                        if nowPlaying.isPlaying { Equalizer(color: accent, unit: unit) }
                     }
-                    Text(track.artist)
-                        .font(.system(size: 10.5 * unit, weight: .medium))
+                    // While seeking, the artist makes way for the time being aimed at.
+                    Text(scrub.map { "\(Self.time($0 * track.duration)) / \(Self.time(track.duration))" } ?? track.artist)
+                        .font(.system(size: 10.5 * unit, weight: .medium).monospacedDigit())
                         .lineLimit(1)
                         .opacity(0.65)
-                    Progress(spotify: spotify, duration: track.duration, accent: accent, unit: unit)
+                    Progress(nowPlaying: nowPlaying, duration: track.duration, accent: accent, unit: unit,
+                             scrub: scrub)
+                        .overlay { seekArea(duration: track.duration) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 0) {
-                    ControlButton(symbol: "backward.fill", size: 11 * unit, unit: unit) { spotify.previous() }
-                    ControlButton(symbol: spotify.isPlaying ? "pause.fill" : "play.fill", size: 15 * unit, unit: unit) {
-                        spotify.playPause()
+                    ControlButton(symbol: "backward.fill", size: 11 * unit, unit: unit) { nowPlaying.previous() }
+                    ControlButton(symbol: nowPlaying.isPlaying ? "pause.fill" : "play.fill", size: 15 * unit, unit: unit) {
+                        nowPlaying.playPause()
                     }
-                    ControlButton(symbol: "forward.fill", size: 11 * unit, unit: unit) { spotify.next() }
+                    ControlButton(symbol: "forward.fill", size: 11 * unit, unit: unit) { nowPlaying.next() }
+                    // Lyrics: the microphone lights up while the lyrics strip is open.
+                    ControlButton(symbol: "music.mic", size: 12 * unit, unit: unit) { lyrics.isOpen.toggle() }
+                        .foregroundStyle(lyrics.isOpen ? accent : .white)
+                        .help(lyrics.isOpen ? "Hide lyrics" : "Show lyrics")
                 }
             }
             .padding(.horizontal, 6 * unit)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 // The cover, blurred, tints the tile with the song's colours.
-                if let blurred = spotify.blurredArtwork {
+                if let blurred = nowPlaying.blurredArtwork {
                     Image(nsImage: blurred).resizable().scaledToFill().opacity(0.5)
                 }
             }
-            .animation(.easeOut(duration: 0.4), value: spotify.artwork)
+            .animation(.easeOut(duration: 0.4), value: nowPlaying.artwork)
         }
     }
 
+    /// A taller invisible strip over the thin bar, so it is easy to hit: click or drag seeks.
+    private func seekArea(duration: Double) -> some View {
+        GeometryReader { geometry in
+            let fraction = { (x: CGFloat) in min(max(Double(x / max(geometry.size.width, 1)), 0), 1) }
+            Color.clear
+                .frame(height: 16 * unit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { scrub = fraction($0.location.x) }
+                    .onEnded { value in
+                        if duration > 0 { nowPlaying.seek(to: fraction(value.location.x) * duration) }
+                        scrub = nil
+                    })
+        }
+    }
+
+    private static func time(_ seconds: Double) -> String {
+        let total = Int(max(seconds, 0))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
     @ViewBuilder private var cover: some View {
-        if let artwork = spotify.artwork {
+        if let artwork = nowPlaying.artwork {
             Image(nsImage: artwork).resizable().scaledToFill()
         } else {
             ZStack {
@@ -271,10 +319,11 @@ private struct MusicWidget: View {
 
     /// Core Animation slides the bar to the end of the song, so the app redraws nothing while it plays.
     private struct Progress: NSViewRepresentable {
-        @ObservedObject var spotify: SpotifyService
+        @ObservedObject var nowPlaying: NowPlaying
         let duration: Double
         let accent: Color
         let unit: CGFloat
+        let scrub: Double?
 
         final class Coordinator { var key = "" }
         func makeCoordinator() -> Coordinator { Coordinator() }
@@ -287,22 +336,53 @@ private struct MusicWidget: View {
 
         func updateNSView(_ view: ProgressView, context: Context) {
             view.fill.backgroundColor = NSColor(accent).cgColor
-            let key = "\(spotify.track?.id ?? "")|\(spotify.isPlaying)|\(spotify.positionDate.timeIntervalSince1970)|\(duration)"
+            view.scrubbing = scrub != nil
+            if let scrub {
+                context.coordinator.key = "scrub"
+                view.show(fraction: scrub, remaining: nil)
+                return
+            }
+            let key = "\(nowPlaying.track?.id ?? "")|\(nowPlaying.isPlaying)|\(nowPlaying.positionDate.timeIntervalSince1970)|\(duration)"
             guard key != context.coordinator.key else { return }
             context.coordinator.key = key
-            let position = spotify.position(at: Date())
+            let position = nowPlaying.position(at: Date())
             view.show(fraction: duration > 0 ? min(position / duration, 1) : 0,
-                      remaining: spotify.isPlaying ? max(duration - position, 0) : nil)
+                      remaining: nowPlaying.isPlaying ? max(duration - position, 0) : nil)
         }
 
         func sizeThatFits(_ proposal: ProposedViewSize, nsView: ProgressView, context: Context) -> CGSize? {
-            CGSize(width: proposal.width ?? 100, height: 3 * unit)
+            CGSize(width: proposal.width ?? 100, height: 5 * unit)
         }
     }
 
     final class ProgressView: NSView {
         let track = CALayer()
         let fill = CALayer()
+        /// Thicker while the mouse is on it or it is dragged, to show it can be. An AppKit tracking area,
+        /// as SwiftUI's hover doesn't fire in the dock, which is never the active window.
+        var scrubbing = false { didSet { if scrubbing != oldValue { needsLayout = true } } }
+        private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
+        private var thick: Bool { hovering || scrubbing }
+        private let exitWatcher = HoverExitWatcher()
+        private var hoverRect: NSRect { bounds.insetBy(dx: 0, dy: -6) }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            // As tall as the invisible seek area around the bar.
+            addTrackingArea(NSTrackingArea(rect: hoverRect,
+                                           options: [.mouseEnteredAndExited, .activeAlways], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            hovering = true
+            exitWatcher.start(self, rect: { [unowned self] in hoverRect }) { [weak self] in self?.hovering = false }
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            exitWatcher.stop()
+            hovering = false
+        }
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -318,12 +398,14 @@ private struct MusicWidget: View {
         override func layout() {
             super.layout()
             CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            track.frame = bounds
-            track.cornerRadius = bounds.height / 2
-            fill.bounds = bounds
+            CATransaction.setAnimationDuration(0.15)
+            let height = thick ? bounds.height : bounds.height * 0.6
+            let bar = CGRect(x: 0, y: bounds.midY - height / 2, width: bounds.width, height: height)
+            track.frame = bar
+            track.cornerRadius = height / 2
+            fill.bounds = CGRect(origin: .zero, size: bar.size)
             fill.position = CGPoint(x: 0, y: bounds.midY)
-            fill.cornerRadius = bounds.height / 2
+            fill.cornerRadius = height / 2
             CATransaction.commit()
         }
 
@@ -352,14 +434,20 @@ private struct MusicWidget: View {
         let unit: CGFloat
         let action: () -> Void
         @State private var pressed = false
+        @State private var hovered = false
 
         var body: some View {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .bold))
-                .frame(width: 28 * unit, height: 34 * unit)
-                .contentShape(Rectangle())
                 .scaleEffect(pressed ? 0.8 : 1)
                 .opacity(pressed ? 0.6 : 1)
+                .frame(width: 28 * unit, height: 34 * unit)
+                // A soft rounded light under the button on hover, as macOS buttons do: it says "clickable".
+                .background(RoundedRectangle(cornerRadius: 8 * unit, style: .continuous)
+                    .fill(.white.opacity(hovered ? 0.18 : 0))
+                    .padding(.vertical, 3 * unit))
+                .contentShape(Rectangle())
+                .onTrackedHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovered = inside } }
                 .onTapGesture {
                     action()
                     withAnimation(.spring(response: 0.15, dampingFraction: 0.6)) { pressed = true }

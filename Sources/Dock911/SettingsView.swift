@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var settings: DockSettings
+    @ObservedObject var lyrics: Lyrics
     let onQuit: () -> Void
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var wallpaper: NSImage? = NSScreen.main
@@ -54,13 +55,18 @@ struct SettingsView: View {
             }
 
             Section("Widgets") {
-                Toggle("Spotify player (while a song is loaded)", isOn: $settings.showMusic)
+                Toggle("Music player: Spotify or Apple Music (while a song is loaded)", isOn: $settings.showMusic)
                 Toggle("Weather", isOn: $settings.showWeather)
                 if settings.showWeather {
                     TextField("City", text: $settings.city, prompt: Text("Automatic, from your location"))
                 }
                 Toggle("Battery, CPU and memory", isOn: $settings.showSystem)
                 Toggle("Claude Code usage", isOn: $settings.showClaude)
+            }
+
+            Section("Lyrics") {
+                LabeledContent("Text size") { Slider(value: $lyrics.textScale, in: Lyrics.textScaleRange) }
+                LabeledContent("Width") { Slider(value: $lyrics.width, in: Lyrics.widthRange) }
             }
 
             Section("Colors") {

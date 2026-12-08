@@ -3,8 +3,17 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum Widget: String {
+enum Widget: String, CaseIterable {
     case weather, system, claude, music
+
+    var title: String {
+        switch self {
+        case .weather: return "Weather"
+        case .system: return "Battery, CPU and Memory"
+        case .claude: return "Claude Code Usage"
+        case .music: return "Music Player"
+        }
+    }
 
     /// Width at the default 52 pt icon size; widgets scale with the icons.
     var baseWidth: CGFloat {
@@ -12,7 +21,7 @@ enum Widget: String {
         case .weather: return 128
         case .system: return 156
         case .claude: return 196
-        case .music: return 284
+        case .music: return 312
         }
     }
 }
@@ -50,6 +59,9 @@ final class DockModel: ObservableObject {
     @Published var previewedID: String?
     /// The app icon being dragged inside the dock.
     @Published private(set) var draggingPath: String?
+    /// The widget being dragged inside the dock.
+    @Published private(set) var draggingWidget: Widget?
+    var isDragging: Bool { draggingPath != nil || draggingWidget != nil }
     /// A separator is being dragged up or down to resize the dock.
     @Published var isResizing = false
 
@@ -58,15 +70,15 @@ final class DockModel: ObservableObject {
     var openSettings: () -> Void = {}
 
     let settings: DockSettings
-    let spotify: SpotifyService
+    let nowPlaying: NowPlaying
     private var cancellables: Set<AnyCancellable> = []
     private let defaults = UserDefaults.standard
     private var pinned: [String] { didSet { defaults.set(pinned, forKey: "pinned") } }
     private var iconCache: [String: NSImage] = [:]
 
-    init(settings: DockSettings, spotify: SpotifyService) {
+    init(settings: DockSettings, nowPlaying: NowPlaying) {
         self.settings = settings
-        self.spotify = spotify
+        self.nowPlaying = nowPlaying
         // First launch starts from the apps already in Apple's Dock.
         pinned = defaults.stringArray(forKey: "pinned") ?? AppleDock.pinnedApps()
 
@@ -74,7 +86,7 @@ final class DockModel: ObservableObject {
         center.addObserver(self, selector: #selector(appLaunched), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         center.addObserver(self, selector: #selector(appTerminated), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
         center.addObserver(self, selector: #selector(appActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        spotify.$track.map { $0 != nil }.removeDuplicates()
+        nowPlaying.$track.map { $0 != nil }.removeDuplicates()
             .sink { [weak self] _ in DispatchQueue.main.async { self?.rebuild() } }
             .store(in: &cancellables)
         settings.objectWillChange
@@ -92,10 +104,9 @@ final class DockModel: ObservableObject {
         let runningList = running.compactMap { $0.bundleURL?.path }
         let fm = FileManager.default
 
-        // Info first, apps in the middle, the player and the trash at the end.
+        // Widgets on either side of the apps, in the order the person chose; the trash last.
         var list: [DockItem] = []
-        let info: [(Bool, Widget)] = [(settings.showWeather, .weather), (settings.showSystem, .system), (settings.showClaude, .claude)]
-        for (shown, widget) in info where shown { list.append(widgetItem(widget)) }
+        list += visibleWidgets(left: true).map(widgetItem)
         if !list.isEmpty { list.append(separator("separator-widgets")) }
 
         list.append(appItem(Self.finderPath, pinned: true))
@@ -111,7 +122,7 @@ final class DockModel: ObservableObject {
         }
         list += extras.map { appItem($0, pinned: false) }
         list.append(separator("separator-trash"))
-        if settings.showMusic && spotify.track != nil { list.append(widgetItem(.music)) }
+        list += visibleWidgets(left: false).map(widgetItem)
         list.append(DockItem(id: "trash", kind: .trash, url: trashURL, name: "Trash", isPinned: true))
 
         let trashItems = (try? fm.contentsOfDirectory(atPath: trashURL.path)) ?? []
@@ -121,6 +132,11 @@ final class DockModel: ObservableObject {
         if runningSet != runningPaths { runningPaths = runningSet }
         if list != items { items = list }
         fitIconSize()
+    }
+
+    /// The music player only shows while a song is loaded.
+    private func visibleWidgets(left: Bool) -> [Widget] {
+        settings.widgets(left: left).filter { settings.isShown($0) && ($0 != .music || nowPlaying.track != nil) }
     }
 
     private var trashURL: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".Trash") }
@@ -226,6 +242,43 @@ final class DockModel: ObservableObject {
 
     func endDrag() {
         if draggingPath != nil { draggingPath = nil }
+        if draggingWidget != nil { draggingWidget = nil }
+    }
+
+    func beginDrag(_ widget: Widget) { draggingWidget = widget }
+
+    /// Live reordering of a widget: it swaps with the widget under the mouse, and past the middle of the apps
+    /// it moves to the other side.
+    func widgetDragMoved() {
+        guard let dragged = draggingWidget, let screen = NSScreen.screens.first,
+              let from = items.firstIndex(where: { $0.kind == .widget(dragged) }) else { return }
+        let x = NSEvent.mouseLocation.x - screen.frame.midX
+        let centers = baseCenters
+        guard let index = items.indices.first(where: { abs(centers[$0] - x) <= baseWidth(items[$0]) / 2 + spacing / 2 }),
+              index != from else { return }
+        switch items[index].kind {
+        case .widget(let other):
+            // Widgets differ in width: only swap once the mouse would land on the dragged widget afterwards,
+            // or the two would swap back and forth.
+            let movingRight = index > from
+            let width = baseWidth(items[from])
+            let start = centers[index] - baseWidth(items[index]) / 2
+            let end = start + baseWidth(items[index])
+            if movingRight ? x < end - width : x > start + width { return }
+            settings.moveWidget(dragged, nextTo: other, after: movingRight)
+        case .app, .separator:
+            let apps = items.indices.filter { items[$0].kind == .app }
+            guard let first = apps.first, let last = apps.last else { return }
+            let middle = (centers[first] + centers[last]) / 2
+            let onLeft = settings.isOnLeft(dragged)
+            if onLeft && x > middle {
+                settings.moveWidget(dragged, toLeft: false)
+            } else if !onLeft && x < middle {
+                settings.moveWidget(dragged, toLeft: true)
+            }
+        case .trash:
+            return
+        }
     }
 
     /// The dragged icon takes the place of the one under the mouse.

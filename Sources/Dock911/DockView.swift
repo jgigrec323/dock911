@@ -34,7 +34,11 @@ struct DockView: View {
         .background(alignment: .bottom) {
             GlassBar(settings: settings)
                 .frame(height: model.barHeight)
-                .contextMenu { Button("Dock Settings…") { model.openSettings() } }
+                .contextMenu {
+                    WidgetsMenu(settings: settings)
+                    Divider()
+                    Button("Dock Settings…") { model.openSettings() }
+                }
                 .onDrop(of: [.fileURL], delegate: ItemDropDelegate(item: nil, model: model))
         }
         // A spring that follows the mouse makes the magnification feel fluid.
@@ -43,8 +47,24 @@ struct DockView: View {
     }
 }
 
+/// A "Widgets" section with a check next to each one shown: removed widgets come back from here.
+/// A section, not a submenu: submenus don't open from the dock, which never takes focus.
+struct WidgetsMenu: View {
+    @ObservedObject var settings: DockSettings
+
+    var body: some View {
+        Section("Widgets") {
+            ForEach(Widget.allCases, id: \.self) { widget in
+                Toggle(widget.title, isOn: Binding(get: { settings.isShown(widget) },
+                                                   set: { settings.setShown(widget, $0) }))
+            }
+        }
+    }
+}
+
 struct Services {
-    let spotify: SpotifyService
+    let nowPlaying: NowPlaying
+    let lyrics: Lyrics
     let weather: WeatherService
     let system: SystemStats
     let claude: ClaudeUsage
@@ -281,6 +301,77 @@ struct GlassBar: View {
             shape.inset(by: 1.5).strokeBorder(.white.opacity(0.06), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.35), radius: 14, y: 4)
+    }
+}
+
+/// Ends a hover the tracking area misses: the dock stops taking mouse events as soon as the mouse leaves
+/// its bar, so "mouse exited" never arrives. While something is hovered, check the mouse 10 times a second.
+@MainActor
+final class HoverExitWatcher {
+    private var timer: Timer?
+
+    func start(_ view: NSView, rect: @escaping () -> NSRect, onExit: @escaping () -> Void) {
+        stop()
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self, weak view] _ in
+            MainActor.assumeIsolated {
+                guard let view, let window = view.window,
+                      window.convertToScreen(view.convert(rect(), to: nil)).contains(NSEvent.mouseLocation) else {
+                    self?.stop()
+                    onExit()
+                    return
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+/// Hover for windows that never become active (the dock, the lyrics strip), where SwiftUI's onHover stays
+/// silent. An AppKit tracking area reports the mouse; the view itself never takes a click.
+struct HoverArea: NSViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    final class TrackingView: NSView {
+        var onChange: (Bool) -> Void = { _ in }
+        private let exitWatcher = HoverExitWatcher()
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            onChange(true)
+            exitWatcher.start(self, rect: { [unowned self] in bounds }) { [weak self] in self?.onChange(false) }
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            exitWatcher.stop()
+            onChange(false)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ view: TrackingView, context: Context) { view.onChange = onChange }
+}
+
+extension View {
+    func onTrackedHover(_ action: @escaping (Bool) -> Void) -> some View {
+        background(HoverArea(onChange: action))
     }
 }
 

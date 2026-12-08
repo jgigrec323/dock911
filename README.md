@@ -5,7 +5,8 @@
 A glass dock for macOS that replaces Apple's Dock, with widgets built in.
 
 - **Glass themes**: ten themes, including **Wallpaper**, which tints the glass and picks the accent color from your own wallpaper and follows it when you change it.
-- **Widgets**: Spotify player (cover, controls, progress), weather, battery / CPU / memory, and your Claude Code usage.
+- **Widgets**: music player for Spotify and Apple Music (cover, controls, progress), weather, battery / CPU / memory, and your Claude Code usage.
+- **Lyrics**: tap the microphone on the player for karaoke-style lyrics above the dock, timed to the song. Drag the strip anywhere; the × closes it.
 - **Everything you expect from a dock**: magnification, notification badges, window previews on hover, drag to reorder, drop files on apps, drag a separator to resize, auto-hide.
 - **Light**: about 1 MB, under 1% CPU when idle.
 
@@ -28,17 +29,20 @@ macOS asks for each of these the first time the feature needs it. Every one is o
 | Feature | Permission |
 | --- | --- |
 | Weather where you are | Location (or type a city in the settings) |
-| Spotify play / pause / next buttons | Automation → Spotify |
+| Play / pause / next buttons, and keeping lyrics in time | Automation → Spotify or Music |
 | Window previews on hover | Screen Recording |
 | Clicking a preview brings that exact window forward | Accessibility |
 
 After turning on Screen Recording, macOS asks to quit and reopen Dock911: accept.
+
+Lyrics come from [LRCLIB](https://lrclib.net), a free, open lyrics database: while the lyrics are open, the song's title, artist, album and length are sent to it, nothing else. Some songs aren't in it; the strip then says so.
 
 ## Using it
 
 - **Click** an icon to open or switch to the app; **right-click** for Quit, Keep in Dock, Remove from Dock, Change Icon…
 - **Drag** an icon to reorder; drag it up and away from the dock to remove it.
 - **Drop** an app from Finder onto the dock to keep it; drop a file on an app to open it with that app.
+- **Widgets** move the same way: drag one to reorder it, or past the middle of the apps to put it on the other side. Drag it up and away (or right-click → Remove Widget) to remove it; right-click the dock to bring it back.
 - **Drag the thin separator** up or down to resize the dock.
 - **Settings**: right-click the dock background → *Dock Settings…*, or open Dock911 again from Spotlight while it runs.
 

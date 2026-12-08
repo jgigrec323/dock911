@@ -79,6 +79,9 @@ final class DockSettings: ObservableObject {
     @Published var showSystem: Bool { didSet { defaults.set(showSystem, forKey: "showSystem") } }
     @Published var showMusic: Bool { didSet { defaults.set(showMusic, forKey: "showMusic") } }
     @Published var showPreviews: Bool { didSet { defaults.set(showPreviews, forKey: "showPreviews") } }
+    /// Widget order, left to right; "apps" marks where the apps sit, so widgets before it are on the left.
+    @Published var widgetLayout: [String] { didSet { defaults.set(widgetLayout, forKey: "widgetLayout") } }
+    static let appsMarker = "apps"
     /// Empty means "use my location".
     @Published var city: String { didSet { defaults.set(city, forKey: "city") } }
 
@@ -120,6 +123,56 @@ final class DockSettings: ObservableObject {
         showMusic = d.object(forKey: "showMusic") as? Bool ?? true
         showPreviews = d.object(forKey: "showPreviews") as? Bool ?? true
         city = d.string(forKey: "city") ?? ""
+        let order = [Widget.weather.rawValue, Widget.system.rawValue, Widget.claude.rawValue, Self.appsMarker, Widget.music.rawValue]
+        let saved = d.stringArray(forKey: "widgetLayout") ?? order
+        // Each widget and the apps exactly once, whatever an older or edited value holds.
+        widgetLayout = saved.filter(order.contains).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            + order.filter { !saved.contains($0) }
+    }
+
+    // MARK: Widgets
+
+    func isShown(_ widget: Widget) -> Bool {
+        switch widget {
+        case .weather: return showWeather
+        case .system: return showSystem
+        case .claude: return showClaude
+        case .music: return showMusic
+        }
+    }
+
+    func setShown(_ widget: Widget, _ shown: Bool) {
+        switch widget {
+        case .weather: showWeather = shown
+        case .system: showSystem = shown
+        case .claude: showClaude = shown
+        case .music: showMusic = shown
+        }
+    }
+
+    /// The widgets on one side of the apps, in order (hidden ones included).
+    func widgets(left: Bool) -> [Widget] {
+        let split = widgetLayout.firstIndex(of: Self.appsMarker) ?? widgetLayout.count
+        let side = left ? widgetLayout[..<split] : widgetLayout[(split + 1)...]
+        return side.compactMap(Widget.init(rawValue:))
+    }
+
+    func isOnLeft(_ widget: Widget) -> Bool { widgets(left: true).contains(widget) }
+
+    /// Next to another widget: after it when the drag goes right, before it when it goes left.
+    func moveWidget(_ widget: Widget, nextTo other: Widget, after: Bool) {
+        var layout = widgetLayout.filter { $0 != widget.rawValue }
+        guard let index = layout.firstIndex(of: other.rawValue) else { return }
+        layout.insert(widget.rawValue, at: after ? index + 1 : index)
+        if layout != widgetLayout { widgetLayout = layout }
+    }
+
+    /// To the other side of the apps, on the side closest to them.
+    func moveWidget(_ widget: Widget, toLeft left: Bool) {
+        var layout = widgetLayout.filter { $0 != widget.rawValue }
+        guard let apps = layout.firstIndex(of: Self.appsMarker) else { return }
+        layout.insert(widget.rawValue, at: left ? apps : apps + 1)
+        if layout != widgetLayout { widgetLayout = layout }
     }
 
     var background: NSColor { NSColor(hex: backgroundHex) }
